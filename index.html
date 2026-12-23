@@ -160,6 +160,11 @@
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
   }
+  .sheet{overflow:auto}
+  .sheet .cat{display:grid;grid-template-columns:36px 1fr 1fr;gap:8px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+  .sheet .cat input{font-size:16px;padding:8px;text-align:left}.sheet .cat input[type=color]{padding:3px;height:38px}.sheet .cat .nm{grid-column:span 2}
+  .sheet .cat input[type=checkbox]{width:22px;height:22px}.cat .del{color:#ff4d5e;padding:0;justify-self:end}
+  .wide{background:var(--bg);border-radius:12px;padding:10px;font-weight:600}.err{color:#ff4d5e;font-size:14px}
 </style>
 </head>
 <body>
@@ -174,6 +179,7 @@
     <button class="ring" id="ring"><span><b id="total">0</b><small id="of"></small></span></button>
     <div class="entries" id="entries"></div>
     <button class="target" id="target"></button>
+    <button class="target" id="editc">Set color ranges</button>
   </section>
 
   <div class="head">
@@ -207,6 +213,7 @@
     </form>
   </div>
 
+<div class="sheet" id="csheet" hidden><form id="cform" novalidate><b>Calorie categories</b><small>Type amounts like 4000 or 4k. Untick or delete a color to skip it. Days outside every range stay unlit.</small><div id="rows" style="display:grid;gap:12px"></div><button type="button" class="wide" id="newc">New category</button><span class="err" id="cerr" role="alert"></span><div><button type="button" id="ccancel">Cancel</button><button class="ok">Save</button></div></form></div>
 <script>
 (function () {
   var KEY = 'traininglog:v1';
@@ -247,18 +254,20 @@
   } catch (e) {}
   function saveK() { try { localStorage.setItem('traininglog:kcal', JSON.stringify(kc)); } catch (e) {} }
   function sum(d) { return kc.days[d] ? kc.days[d].e.reduce(function (a, b) { return a + b; }, 0) : 0; }
+  if (!kc.cats) kc.cats = [['On target','#3ddc84',kc.target-500,20000],['A bit under','#ffa033',kc.target-1500,kc.target-501],['Well under','#ff4d5e',1,kc.target-1501]]
+    .map(function (a) { return { n: a[0], c: a[1], min: Math.max(1, a[2]), max: Math.max(1, a[3]), on: true }; });
   function level(d) {
     var n = sum(d);
-    if (!n) return '';
-    var t = kc.days[d].t;
-    return n >= t - 500 ? 'g' : n >= t - 1500 ? 'o' : 'r';
+    return n ? kc.cats.filter(function (c) { return c.on && n >= c.min && n <= c.max; }).sort(function (a, b) { return b.min - a.min; })[0] : null;
   }
+  function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function fmt(n) { return n.toLocaleString('en-US'); }
 
   function cell(dstr, label, today) {
     if (page === 'cal') {
-      var c = 'sq ' + level(dstr) + (dstr === today ? ' today' : '') + (dstr === sel ? ' sel' : '') + (dstr > today ? ' fut' : '');
-      return '<button class="' + c + '" data-d="' + dstr + '" aria-label="' + dstr + ', ' + sum(dstr) + ' kcal">' + label + '</button>';
+      var L = level(dstr);
+      var c = 'sq' + (dstr === today ? ' today' : '') + (dstr === sel ? ' sel' : '') + (dstr > today ? ' fut' : '');
+      return '<button ' + (L ? 'style="background:' + L.c + ';color:#0c0a1f" ' : '') + 'class="' + c + '" data-d="' + dstr + '" aria-label="' + dstr + ', ' + sum(dstr) + ' kcal">' + label + '</button>';
     }
     var on = days.has(dstr);
     var fut = dstr > today;
@@ -308,20 +317,24 @@
       }
       html += '</div>';
     } else {
-      $('title').textContent = '' + cur.y;
-      $('sub').textContent = plural(countPrefix(cur.y + '-')) + (page === 'cal' ? ' logged' : ' trained');
-      var lead = (new Date(cur.y, 0, 1).getDay() + 6) % 7;
-      var total = Math.round((new Date(cur.y + 1, 0, 1) - new Date(cur.y, 0, 1)) / 86400000);
+      var keys = Array.from(days).concat(Object.keys(kc.days).filter(sum)).sort();
+      var last = new Date().getFullYear(), first = keys.length ? Math.min(+keys[0].slice(0, 4), last) : last;
+      $('title').textContent = 'All time';
+      $('sub').textContent = plural(countPrefix('')) + (page === 'cal' ? ' logged' : ' trained');
+      for (var yr = first; yr <= last; yr++) {
+        html += '<div class="hint">' + yr + '</div>';
+      var lead = (new Date(yr, 0, 1).getDay() + 6) % 7;
+      var total = Math.round((new Date(yr + 1, 0, 1) - new Date(yr, 0, 1)) / 86400000);
       var cols = Math.ceil((lead + total) / 7);
       var labels = '';
       for (var mm = 0; mm < 12; mm++) {
-        var dayIdx = Math.round((new Date(cur.y, mm, 1) - new Date(cur.y, 0, 1)) / 86400000);
+        var dayIdx = Math.round((new Date(yr, mm, 1) - new Date(yr, 0, 1)) / 86400000);
         var col = Math.floor((lead + dayIdx) / 7) + 1;
         labels += '<span style="grid-column:' + col + ' / span 3;grid-row:1">' + MONTHS[mm].slice(0, 3) + '</span>';
       }
       var cells = '';
       for (var i = 0; i < lead; i++) cells += '<div class="blank"></div>';
-      var d = new Date(cur.y, 0, 1);
+      var d = new Date(yr, 0, 1);
       for (var k = 0; k < total; k++) {
         cells += cell(ymd(d), '', today);
         d.setDate(d.getDate() + 1);
@@ -329,7 +342,9 @@
       html += '<div class="allwrap">' +
         '<div class="labels" style="grid-template-columns:repeat(' + cols + ',1fr);column-gap:2px">' + labels + '</div>' +
         '<div class="all" style="grid-template-columns:repeat(' + cols + ',1fr)">' + cells + '</div></div>';
+      }
     }
+    $('prev').hidden = $('next').hidden = view === 'all';
 
     $('view').innerHTML = html;
 
@@ -345,7 +360,7 @@
       b.setAttribute('aria-selected', b.getAttribute('data-p') === page);
     });
     var n = sum(sel), t = kc.days[sel] ? kc.days[sel].t : kc.target;
-    var color = { g: '#3ddc84', o: '#ffa033', r: '#ff4d5e' }[level(sel)] || '#8b6cff';
+    var color = level(sel) ? level(sel).c : '#8b6cff';
     $('total').textContent = fmt(n);
     $('of').textContent = 'of ' + fmt(t) + ' kcal, ' + (sel === today ? 'today' : niceDate(sel));
     $('ring').style.background = 'conic-gradient(' + color + ' ' + Math.min(100, n / t * 100) + '%, #211d4a 0)';
@@ -448,6 +463,7 @@
     var b = e.target.closest('button');
     if (!b) return;
     page = b.getAttribute('data-p'); sel = todayStr();
+    view = 'month'; cur.y = new Date().getFullYear(); cur.m = new Date().getMonth();
     try { localStorage.setItem('traininglog:page', page); } catch (err) {}
     $('toast').classList.remove('show');
     render();
@@ -487,13 +503,60 @@
     saveK(); render();
   });
 
+  function num(v) {
+    var m = String(v).trim().toLowerCase().replace(/(\d),(\d{3})/g, '$1$2').replace(',', '.').match(/^(\d+(?:\.\d+)?)\s*(k?)$/);
+    return m ? Math.round(m[1] * (m[2] ? 1000 : 1)) : NaN;
+  }
+  var draft = [];
+  function rows() {
+    $('rows').innerHTML = draft.map(function (c, i) {
+      return '<div class="cat" data-i="' + i + '"><input type="color" data-k="c" value="' + c.c + '" aria-label="Color"><input class="nm" data-k="n" value="' + esc(c.n) + '" placeholder="Name">' +
+        '<input type="checkbox" data-k="on" aria-label="Enabled"' + (c.on ? ' checked' : '') + '><input type="text" data-k="min" value="' + c.min + '" aria-label="Minimum kcal" placeholder="From, e.g. 4k"><input type="text" data-k="max" value="' + c.max + '" aria-label="Maximum kcal" placeholder="To, e.g. 4.5k"><span></span><span></span><button type="button" class="del">Delete</button></div>';
+    }).join('') || '<small>No categories. Every day stays unlit.</small>';
+  }
+  $('editc').addEventListener('click', function () { draft = JSON.parse(JSON.stringify(kc.cats)); $('cerr').textContent = ''; rows(); $('csheet').hidden = false; });
+  $('newc').addEventListener('click', function () { draft.push({ n: '', c: '#6c9cf5', min: '', max: '', on: true }); rows(); });
+  $('rows').addEventListener('input', function (e) {
+    var k = e.target.getAttribute('data-k'), c = draft[e.target.closest('.cat').dataset.i];
+    c[k] = k === 'on' ? e.target.checked : e.target.value;
+  });
+  $('rows').addEventListener('click', function (e) {
+    if (e.target.className === 'del') { draft.splice(+e.target.closest('.cat').dataset.i, 1); rows(); }
+  });
+  $('ccancel').addEventListener('click', function () { $('csheet').hidden = true; });
+  $('cform').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var bad = draft.some(function (c) { return !String(c.n).trim() || !(num(c.min) <= num(c.max)); });
+    var overlap = draft.some(function (a, i) { return draft.some(function (b, j) { return i < j && a.on && b.on && num(a.min) < num(b.max) && num(b.min) < num(a.max); }); });
+    if (bad || overlap) { $('cerr').textContent = bad ? 'Give each category a name, and a minimum no higher than its maximum.' : 'Two enabled ranges overlap. Change one of them.'; return; }
+    kc.cats = draft.map(function (c) { return { n: c.n.trim(), c: c.c, min: num(c.min), max: num(c.max), on: c.on }; });
+    saveK(); $('csheet').hidden = true; render(); toast('Categories saved');
+  });
+
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) return;
     if (todayStr() !== lastToday) { if (sel === lastToday) sel = todayStr(); lastToday = todayStr(); }
     render();
   });
 
+  view = 'month';
   render();
+})();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/motion@11.11.13/dist/motion.js"></script>
+<script>
+(function () {
+  var M = window.Motion;
+  if (!M || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  var spring = { type: 'spring', stiffness: 500, damping: 28 };
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.matches('.plus,.chip,.ring')) M.animate(b, { scale: [0.88, 1] }, spring);
+    if (b.matches('#pages button,#tabs button')) M.animate('#view', { opacity: [0, 1], y: [10, 0] }, { duration: 0.3 });
+    var d = b.dataset.d && document.querySelector('#view [data-d="' + b.dataset.d + '"]');
+    if (d) M.animate(d, { scale: [0.6, 1] }, spring);
+  });
 })();
 </script>
 </body>
