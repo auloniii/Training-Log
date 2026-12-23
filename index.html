@@ -92,6 +92,10 @@
   .all .sq.on { box-shadow: none; }
   .hint { color: var(--muted); font-size: 13px; margin: 14px 2px 0; line-height: 1.4; }
 
+  .info { display: grid; gap: 4px; text-align: center; background: var(--surface); border-radius: 16px; padding: 14px; margin: 16px 0 0; color: var(--muted); }
+  .info b { font-size: 34px; color: var(--text); }
+  #back, #addday { display: block; margin: 12px auto 0; }
+
   /* Bottom bar */
   .bar {
     position: fixed; left: 0; right: 0; bottom: 0;
@@ -209,7 +213,7 @@
     <form id="form">
       <label for="num" id="ask"></label>
       <input id="num" type="number" inputmode="numeric" min="1" max="20000" required>
-      <div><button type="button" id="cancel">Cancel</button><button class="ok" id="ok">Add</button></div>
+      <div><button type="button" id="cancel">Cancel</button><button type="button" id="del" style="color:#ff4d5e" hidden>Delete</button><button class="ok" id="ok">Add</button></div>
     </form>
   </div>
 
@@ -245,7 +249,7 @@
 
   var $ = function (id) { return document.getElementById(id); };
 
-  var page = 'train', sel = todayStr(), lastToday = sel, mode = 'add';
+  var page = 'train', sel = todayStr(), lastToday = sel, mode = 'add', idx = 0;
   var kc = { target: 4500, days: {} };
   try {
     var k = localStorage.getItem('traininglog:kcal');
@@ -300,20 +304,31 @@
     var html = '';
 
     document.querySelectorAll('#tabs button').forEach(function (b) {
-      b.setAttribute('aria-selected', b.getAttribute('data-v') === view ? 'true' : 'false');
+      b.setAttribute('aria-selected', b.getAttribute('data-v') === (view === 'zoom' ? 'year' : view) ? 'true' : 'false');
     });
 
-    if (view === 'month') {
+    if (view === 'month' || view === 'zoom') {
       $('title').textContent = MONTHS[cur.m] + ' ' + cur.y;
       $('sub').textContent = plural(countPrefix(cur.y + '-' + pad(cur.m + 1) + '-')) + (page === 'cal' ? ' logged' : ' trained');
       html += '<div class="dow">' + DOW.map(function (d) { return '<div>' + d + '</div>'; }).join('') + '</div>';
       html += '<div class="mgrid">' + monthCells(cur.y, cur.m, today, true) + '</div>';
+      if (view === 'zoom') {
+        var info = '<div class="hint">Tap a day to see its calories.</div>';
+        if (sel.indexOf(cur.y + '-' + pad(cur.m + 1) + '-') === 0) {
+          var list = (kc.days[sel] ? kc.days[sel].e : []).map(function (v, i) {
+            var at = (kc.days[sel].at || [])[i];
+            return '+' + fmt(v) + (at ? ' at ' + new Date(at).toTimeString().slice(0, 5) : '');
+          }).join('<br>');
+          info = '<div class="info">' + niceDate(sel) + '<b>' + fmt(sum(sel)) + ' kcal</b>' + (list || 'Nothing logged') + '</div><button class="target" id="addday">Add or edit calories</button>';
+        }
+        html += info + '<button class="target" id="back">‹ All 12 months</button>';
+      }
     } else if (view === 'year') {
       $('title').textContent = '' + cur.y;
       $('sub').textContent = plural(countPrefix(cur.y + '-')) + (page === 'cal' ? ' logged' : ' trained');
       html += '<div class="year">';
       for (var m = 0; m < 12; m++) {
-        html += '<div class="mini"><h3>' + MONTHS[m].slice(0, 3) + '</h3><div class="mgrid">' + monthCells(cur.y, m, today, false) + '</div></div>';
+        html += '<div class="mini" data-m="' + m + '"><h3>' + MONTHS[m].slice(0, 3) + '</h3><div class="mgrid">' + monthCells(cur.y, m, today, false) + '</div></div>';
       }
       html += '</div>';
     } else {
@@ -366,7 +381,8 @@
     $('ring').style.background = 'conic-gradient(' + color + ' ' + Math.min(100, n / t * 100) + '%, #211d4a 0)';
     $('ring').setAttribute('aria-label', 'Add calories, ' + n + ' so far');
     $('entries').innerHTML = (kc.days[sel] ? kc.days[sel].e : []).map(function (v, i) {
-      return '<button data-i="' + i + '" aria-label="Remove ' + v + '">+' + fmt(v) + ' ×</button>';
+      var at = (kc.days[sel].at || [])[i], tm = at ? new Date(at).toTimeString().slice(0, 5) : '';
+      return '<button data-i="' + i + '" aria-label="Edit ' + v + ' kcal' + (tm ? ', added ' + tm : '') + '">+' + fmt(v) + (tm ? ' · ' + tm : '') + ' ✎</button>';
     }).join('');
     $('target').textContent = 'Daily target: ' + fmt(kc.target) + ' kcal (change)';
 
@@ -432,6 +448,14 @@
   });
 
   $('view').addEventListener('click', function (e) {
+    if (page === 'cal') {
+      var mini = e.target.closest('.mini');
+      if (mini) { cur.m = +mini.getAttribute('data-m'); view = 'zoom'; render(); window.scrollTo(0, 0); return; }
+      if (e.target.closest('#back')) { view = 'year'; render(); return; }
+      if (e.target.closest('#addday')) { view = 'month'; render(); window.scrollTo(0, 0); return; }
+      var day = view === 'zoom' && e.target.closest('[data-d]');
+      if (day) { sel = day.getAttribute('data-d'); render(); return; }
+    }
     var b = e.target.closest('[data-d]');
     if (!b) return;
     if (page === 'cal') { sel = b.getAttribute('data-d'); view = 'month'; render(); window.scrollTo(0, 0); }
@@ -447,7 +471,7 @@
   });
 
   function step(dir) {
-    if (view === 'month') {
+    if (view === 'month' || view === 'zoom') {
       cur.m += dir;
       if (cur.m < 0) { cur.m = 11; cur.y--; }
       if (cur.m > 11) { cur.m = 0; cur.y++; }
@@ -470,14 +494,22 @@
   });
   function open(m) {
     mode = m;
-    $('ask').textContent = m === 'add' ? 'Calories to add (' + (sel === todayStr() ? 'today' : niceDate(sel)) + ')' : 'Daily target in kcal';
+    $('del').hidden = m !== 'edit';
+    $('ask').textContent = m === 'edit' ? 'Edit calories' : m === 'add' ? 'Calories to add (' + (sel === todayStr() ? 'today' : niceDate(sel)) + ')' : 'Daily target in kcal';
     $('ok').textContent = m === 'add' ? 'Add' : 'Save';
-    $('num').value = m === 'add' ? '' : kc.target;
+    $('num').value = m === 'add' ? '' : m === 'edit' ? kc.days[sel].e[idx] : kc.target;
     $('sheet').hidden = false;
     $('num').focus();
   }
   $('ring').addEventListener('click', function () { open('add'); });
   $('target').addEventListener('click', function () { open('target'); });
+  $('del').addEventListener('click', function () {
+    var day = kc.days[sel];
+    day.e.splice(idx, 1);
+    if (day.at) day.at.splice(idx, 1);
+    if (!day.e.length) delete kc.days[sel];
+    saveK(); $('num').blur(); $('sheet').hidden = true; render();
+  });
   $('cancel').addEventListener('click', function () { $('sheet').hidden = true; });
   $('form').addEventListener('submit', function (e) {
     e.preventDefault();
@@ -485,7 +517,12 @@
     if (!(n > 0)) return;
     if (mode === 'add') {
       if (!kc.days[sel]) kc.days[sel] = { e: [], t: kc.target };
-      kc.days[sel].e.push(n);
+      var day = kc.days[sel];
+      day.at = day.at || [];
+      day.at[day.e.length] = Date.now();
+      day.e.push(n);
+    } else if (mode === 'edit') {
+      kc.days[sel].e[idx] = n;
     } else {
       kc.target = n;
       if (kc.days[todayStr()]) kc.days[todayStr()].t = n;
@@ -498,9 +535,8 @@
   $('entries').addEventListener('click', function (e) {
     var b = e.target.closest('button');
     if (!b) return;
-    kc.days[sel].e.splice(+b.getAttribute('data-i'), 1);
-    if (!kc.days[sel].e.length) delete kc.days[sel];
-    saveK(); render();
+    idx = +b.getAttribute('data-i');
+    open('edit');
   });
 
   function num(v) {
